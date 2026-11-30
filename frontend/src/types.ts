@@ -47,7 +47,13 @@ export interface Analysis {
     team: string;
     team_color: string;
   };
-  simulated: LapSummary & { model: string; description: string };
+  simulated: LapSummary & { model: string; description: string; corridor_m: number };
+  optimizer: {
+    reference_line_lap_time: number;
+    history: number[];
+    snapshot_stride: number;
+    snapshots: { generation: number; lap_time: number; offsets: number[] }[];
+  };
   geometry: {
     length_m: number;
     width_m: number;
@@ -56,13 +62,18 @@ export interface Analysis {
     center: XY;
     left: XY;
     right: XY;
+    normal: XY;
     ai_line: XY;
+    ai_offsets: number[];
   };
   corners: { label: string; distance_m: number; x: number; y: number }[];
   traces: {
     distance_m: number[];
     human_speed_kmh: number[];
     ai_speed_kmh: number[];
+    ai_corner_limit_kmh: number[];
+    ai_accel_kmh: number[];
+    ai_brake_kmh: number[];
     human_time_s: number[];
     ai_time_s: number[];
     delta_s: number[];
@@ -76,6 +87,7 @@ export interface Analysis {
     setup: { direction: string; reason: string };
     corners: { label: string; gain_s: number }[];
     model: { name: string; description: string };
+    car: { grip: number; downforce_cla: number; drag_cda: number; power_kw: number; mass_kg: number };
     limitations: string[];
   };
 }

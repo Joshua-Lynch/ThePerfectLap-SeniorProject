@@ -53,7 +53,9 @@ backend/                 Python package `perfectlap` (FastAPI + FastF1 + NumPy)
     data.py              loads a qualifying session and picks the reference lap
     geometry.py          track centreline, normals and edges from position data
     laptime.py           lap and sector times from a speed profile
-    simulation.py        the "machine": models that produce a simulated lap
+    physics.py           lap simulator: cornering, acceleration and braking limits
+    optimizer.py         genetic algorithm that searches for a faster racing line
+    simulation.py        the "machine": calibrate the car, optimise the line, drive it
     analysis.py          compares the two laps, builds the JSON the app shows
     export.py            writes every analysis as static JSON for the frontend
     api.py               HTTP API
@@ -73,9 +75,32 @@ legacy/desktop-app/      the original Tkinter desktop version of the project
 3. **Lap time from speed.** Between two points `ds` apart, with speeds `v0` and `v1`, the
    car takes `dt = 2·ds / (v0 + v1)`. Summing `dt` over the lap gives the lap time; the
    running total gives the time at every point, which drives the gap chart and the replay.
-4. **Simulated lap.** See `simulation.py`. The current model is a placeholder carried over
-   from the desktop version (the reference speed smoothed and raised by 5%). A
-   physics-based minimum-time model and a racing-line optimiser are in progress.
+4. **Lap simulator** (`physics.py`). The car is a point mass with downforce, drag, tyre
+   grip and a power limit. At every point of a line it computes three speed limits:
+   - **Cornering:** the tyres must supply `v²·k` sideways, and grip grows with downforce:
+     `v²·k ≤ μ·(g + ½ρ·ClA·v²/m)`.
+   - **Acceleration pass:** driving forwards, as hard as engine power and rear-tyre
+     traction allow, minus drag.
+   - **Braking pass:** driving backwards from every corner, as hard as the grip allows.
+
+   The simulated speed is the lowest of the three. The app animates each step on the
+   track page under *Inside the simulator*.
+5. **Digital twin.** The car is calibrated to each real lap: drag from its top speed, and
+   grip solved so that, on the real line, the simulator reproduces the real lap time
+   exactly. On the 2023 laps this gives grip values of μ ≈ 1.5–2.1.
+6. **Racing line** (`optimizer.py`). A genetic algorithm evolves the line (a smooth curve
+   of sideways offsets) by selection, crossover and mutation, scoring each line by its
+   simulated lap time. The twin then drives the best line at the limit: that is the
+   perfect lap.
+
+### Assumptions and limits
+
+- F1's position data is snapped to one shared reference line (every driver's path lies
+  within centimetres of it) and has no track edges. So the optimiser may only refine the
+  line, within ±0.75 m of the reference.
+- Point-mass car: no weight transfer, suspension, tyre slip angles, wear or temperature;
+  constant power (real ERS deployment varies).
+- Simulated speed traces match the real ones to within about 15 km/h on average.
 
 ## Data
 

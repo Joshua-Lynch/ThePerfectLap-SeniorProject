@@ -1,14 +1,16 @@
-"""The "machine" side of Man vs Machine: models that produce a simulated lap.
+"""The "machine" side of Man vs Machine: building the simulated perfect lap.
 
-Every model takes the track geometry (plus the reference lap, for models that start from
-it) and returns a speed profile and a racing line on the same distance grid. The rest of
-the app only depends on `SimulatedLap`, so models can be swapped without touching the API
-or the frontend.
+1. **Digital twin.** `physics.calibrate` fits a point-mass car to the real lap: drag from
+   its top speed, grip so that the car driven perfectly on the reference line matches the
+   real lap time.
+2. **Racing line.** `optimizer.optimise_line` uses a genetic algorithm to find a faster
+   line within a narrow corridor around the reference line.
+3. **Perfect lap.** The twin drives the optimised line at the limit everywhere
+   (`physics.simulate`).
 
-Status: only `baseline_model` exists so far. It is the model the original desktop app used
-and is NOT a physics simulation: it smooths the human speed trace and scales it up by 5%,
-and it follows the human line. The physics-based minimum-time model and the racing-line
-optimiser replace it next.
+Why a narrow corridor: F1's position data is snapped to one shared reference line (every
+driver's path lies within centimetres of it), and that line already follows the racing
+line. Track edges are not in the data, so the optimiser may only refine the line.
 """
 
 from __future__ import annotations
@@ -16,36 +18,59 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.signal import savgol_filter
 
 from .geometry import TrackGeometry
+from .optimizer import GAConfig, OptimizationResult, line_from_offsets, optimise_line
+from .physics import Car, QssResult, calibrate, simulate
 
-KMH_PER_MS = 3.6
+DEFAULT_CORRIDOR_M = 0.75
 
 
 @dataclass
 class SimulatedLap:
     model: str
     description: str
-    speed_ms: np.ndarray
+    car: Car
+    corridor_m: float
     x: np.ndarray  # racing line, metres
     y: np.ndarray
+    offsets: np.ndarray  # racing line relative to the reference line, metres
+    qss: QssResult  # speed limits and final speed on the racing line
+    optimization: OptimizationResult
+
+    @property
+    def speed_ms(self) -> np.ndarray:
+        return self.qss.v
+
+    @property
+    def lap_time(self) -> float:
+        return self.qss.lap_time
 
 
-def baseline_model(
-    geom: TrackGeometry, human_speed_kmh: np.ndarray, boost: float = 1.05
+def perfect_lap(
+    geom: TrackGeometry,
+    human_speed_ms: np.ndarray,
+    reference_lap_time: float,
+    corridor_m: float = DEFAULT_CORRIDOR_M,
+    config: GAConfig | None = None,
 ) -> SimulatedLap:
-    """Original placeholder: smoothed human speed x `boost`, on the human line."""
-    window = min(51, len(human_speed_kmh) - (1 - len(human_speed_kmh) % 2))
-    smoothed = savgol_filter(human_speed_kmh, window, 3) if window > 3 else human_speed_kmh
-    ai_kmh = np.clip(smoothed * boost, 10.0, 360.0)
+    car = calibrate(geom.x, geom.y, human_speed_ms, reference_lap_time)
+    cfg = config or GAConfig(corridor_m=corridor_m, mutation_m=0.5 * corridor_m)
+    opt = optimise_line(geom, car, cfg)
+    x, y = line_from_offsets(geom, opt.offsets)
+    qss = simulate(x, y, car)
     return SimulatedLap(
-        model="baseline",
+        model="physics",
         description=(
-            "Placeholder model: the reference speed trace smoothed and scaled up by "
-            f"{(boost - 1) * 100:.0f}%, following the reference line."
+            "Point-mass car calibrated to the real lap (grip, downforce, drag, power), "
+            f"driven at the limit on a racing line optimised within ±{cfg.corridor_m:g} m of "
+            "the reference line by a genetic algorithm."
         ),
-        speed_ms=ai_kmh / KMH_PER_MS,
-        x=geom.x.copy(),
-        y=geom.y.copy(),
+        car=car,
+        corridor_m=cfg.corridor_m,
+        x=x,
+        y=y,
+        offsets=opt.offsets,
+        qss=qss,
+        optimization=opt,
     )

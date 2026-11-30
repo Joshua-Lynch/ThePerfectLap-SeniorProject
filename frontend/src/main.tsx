@@ -4,6 +4,7 @@ import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
 import { Home } from "./pages/Home";
 import { TrackPage } from "./pages/TrackPage";
 import "./styles.css";
+import "./dashboard.css";
 
 function App() {
   return (

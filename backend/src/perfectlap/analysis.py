@@ -9,7 +9,14 @@ import numpy as np
 from .data import ReferenceLap
 from .geometry import TrackGeometry, build_geometry, nearest_index
 from .laptime import cumulative_time, sector_times
-from .simulation import KMH_PER_MS, SimulatedLap, baseline_model
+from .simulation import (
+    DEFAULT_MODEL,
+    KMH_PER_MS,
+    MODELS,
+    SimulatedLap,
+    baseline_model,
+    physics_model,
+)
 
 CORNER_WINDOW_M = 50.0
 TOP_CORNERS = 3
@@ -78,18 +85,19 @@ def build_report(
         "corners": [
             {"label": g.label, "gain_s": round(abs(g.gain_s), 3)} for g in top if g.gain_s < 0
         ],
-        "model": {"name": sim.model, "description": sim.description},
-        "limitations": [
-            "Tyre grip is a fixed value: no wear, temperature or track evolution.",
-            "Braking is limited by a maximum deceleration, not a full brake model.",
-            "Engine and ERS deployment are approximated.",
-            "Track width is assumed constant; FastF1 does not provide track limits.",
-        ],
+        "model": {
+            "name": sim.model,
+            "description": sim.description,
+            "parameters": sim.car.summary() if sim.car is not None else {},
+        },
+        "limitations": list(sim.limitations),
     }
 
 
-def analyse(ref: ReferenceLap) -> dict:
+def analyse(ref: ReferenceLap, model: str = DEFAULT_MODEL) -> dict:
     """Run the simulation for a reference lap and return a JSON-ready dict."""
+    if model not in MODELS:
+        raise ValueError(f"Unknown model {model!r}; choose from {', '.join(MODELS)}")
     tel = ref.telemetry
     geom: TrackGeometry = build_geometry(tel["Distance"], tel["X"], tel["Y"])
     grid = geom.distance
@@ -99,7 +107,11 @@ def analyse(ref: ReferenceLap) -> dict:
     brake = _on_grid(grid, ref, "Brake")
     gear = np.rint(_on_grid(grid, ref, "nGear"))
 
-    sim = baseline_model(geom, human_kmh)
+    if model == "baseline":
+        sim = baseline_model(geom, human_kmh)
+    else:
+        corner_distances = [c.distance for c in ref.corners]
+        sim = physics_model(geom, human_kmh, throttle, brake, corner_distances)
 
     human_cum = cumulative_time(grid, human_kmh / KMH_PER_MS)
     ai_cum = cumulative_time(grid, sim.speed_ms)

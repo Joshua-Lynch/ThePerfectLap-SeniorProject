@@ -11,8 +11,10 @@ sign-in). Sessions already in the cache load without an account.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -21,7 +23,7 @@ import fastf1
 import numpy as np
 import pandas as pd
 
-from .calendar import Track
+from .calendar import Circuit, Track, get_track
 
 log = logging.getLogger(__name__)
 
@@ -154,3 +156,63 @@ def load_reference_lap(track: Track) -> ReferenceLap:
         corners=corners,
         rotation_deg=rotation,
     )
+
+
+# --- Bundled data -------------------------------------------------------------------------
+# Every exported analysis JSON still holds the reference lap on the 2 m distance grid
+# (centreline, speed, throttle, brake, gear), so a new simulation model can be run on it
+# without FastF1, an F1TV account or a download.
+
+_CORNER_LABEL = re.compile(r"T(\d+)([A-Za-z]*)")
+
+
+def _track_from_dict(info: dict) -> Track:
+    track = get_track(info["slug"], int(info["year"]))
+    if track is not None:
+        return track
+    circuit = Circuit(
+        info["slug"], info["event_name"], info["circuit"], info["country"], info["locality"]
+    )
+    return Track(circuit, int(info["year"]), int(info["round"]))
+
+
+def reference_lap_from_analysis(analysis: dict) -> ReferenceLap:
+    """Rebuild a ReferenceLap from an exported analysis (the JSON `analyse` returns)."""
+    ref, geo, tr = analysis["reference"], analysis["geometry"], analysis["traces"]
+    telemetry = pd.DataFrame(
+        {
+            "Distance": np.asarray(tr["distance_m"], dtype=float),
+            # Telemetry positions are in decimetres; the export stores metres.
+            "X": np.asarray(geo["center"]["x"], dtype=float) * 10.0,
+            "Y": np.asarray(geo["center"]["y"], dtype=float) * 10.0,
+            "Speed": np.asarray(tr["human_speed_kmh"], dtype=float),
+            "Throttle": np.asarray(tr["throttle_pct"], dtype=float),
+            "Brake": np.asarray(tr["brake"], dtype=float),
+            "nGear": np.asarray(tr["gear"], dtype=float),
+            "RPM": np.full(len(tr["distance_m"]), np.nan),
+        }
+    )
+    corners = []
+    for c in analysis["corners"]:
+        m = _CORNER_LABEL.fullmatch(c["label"])
+        if m:
+            corners.append(Corner(int(m.group(1)), m.group(2), float(c["distance_m"])))
+    b1, b2 = geo["sector_boundaries_m"]
+    return ReferenceLap(
+        track=_track_from_dict(analysis["track"]),
+        driver=ref["driver"],
+        driver_name=ref["driver_name"],
+        team=ref["team"],
+        team_color=str(ref["team_color"]).lstrip("#"),
+        lap_time=float(ref["lap_time"]),
+        sectors=[float(s) for s in ref["sectors"]],
+        sector_boundaries_m=(float(b1), float(b2)),
+        telemetry=telemetry,
+        corners=corners,
+        rotation_deg=float(geo["rotation_deg"]),
+    )
+
+
+def load_bundled_lap(path: Path) -> ReferenceLap:
+    """Load the reference lap stored in an exported analysis file."""
+    return reference_lap_from_analysis(json.loads(Path(path).read_text("utf-8")))

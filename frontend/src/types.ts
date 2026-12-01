@@ -75,7 +75,20 @@ export interface Analysis {
     headline: string;
     setup: { direction: string; reason: string };
     corners: { label: string; gain_s: number }[];
-    model: { name: string; description: string };
+    model: {
+      name: string;
+      description: string;
+      /** Fitted car for the physics model (empty for the baseline model). */
+      parameters: Partial<{
+        cornering_g_100kmh: number;
+        cornering_g_250kmh: number;
+        braking_g_100kmh: number;
+        braking_g_250kmh: number;
+        traction_g_100kmh: number;
+        power_kw: number;
+        top_speed_kmh: number;
+      }>;
+    };
     limitations: string[];
   };
 }
